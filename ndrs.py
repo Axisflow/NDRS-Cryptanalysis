@@ -75,7 +75,7 @@ class NDRS:
                 return p
             p += 1
 
-    def hash1(self, idx: int, pk: PublicKey) -> QRPoly:
+    def hash1(self, idx: int, pk: PublicKey, modulus: int = None) -> QRPoly:
         # concatenate idx and elements of pk
         cancatenated = []
         for i in range(self.m):
@@ -85,12 +85,12 @@ class NDRS:
 
         coeffs = []
         for i in range(self.n):
-            coeffs.append(hash(tuple([idx] + cancatenated[i*self.m:(i+1)*self.m])))
+            coeffs.append((hash(tuple([idx] + cancatenated[i*self.m:(i+1)*self.m])) % self.Ds_mod) - self.Ds_max)
             
-        return QRPoly(self.n, self.Ds_mod, coeffs)
+        return QRPoly(self.n, modulus or self.D_mod, coeffs)
 
     def hash2(self, sum_alphas: QRPoly, betas: List[QRPoly], A: QRPoly, pks: List[PublicKey], msg: str) -> QRPoly:
-        return self.hash1(hash(msg), lsum(pks) * (sum_alphas + lsum(betas) + A))
+        return self.hash1(hash(msg), lsum(pks) * (sum_alphas + lsum(betas) + A), modulus=self.Ds_mod)
 
     def hash3(self, alphai: QRPoly, betai: QRPoly, A: QRPoly, pks: List[PublicKey], msg: str) -> QRPoly:
         return self.hash1(hash(msg), lsum(pks) * (alphai + betai + A))
@@ -98,7 +98,7 @@ class NDRS:
     def key_gen(self) -> KeyPair:
         st0_idx = -1
         while st0_idx == -1:
-            si_hat = QRPolySamples.random(self.n, self.Ds_mod, self.m)
+            si_hat = QRPolySamples.random(self.n, self.D_mod, self.m, self.Ds_max)
             for i in range(self.m):
                 if si_hat[i].invertible():
                     st0_idx = i
@@ -114,15 +114,15 @@ class NDRS:
         signers_idices = list(range(len(pks)))
         signers_idices.remove(signer_idx)
         
-        sigmaj = QRPoly(self.n, self.Ds_mod)
-        while sigmaj == QRPoly(self.n, self.Ds_mod):
+        sigmaj = QRPoly(self.n, self.D_mod)
+        while sigmaj == QRPoly(self.n, self.D_mod):
             b_hat = QRPolySamples.random(self.n, self.D_mod, self.m)
             sigmaj = b_hat.hashing(signer.sk)
 
         A = sigmaj - self.S * self.hash1(signer_idx, signer.pk) 
 
         while True:
-            yj_hat = QRPolySamples.random(self.n, self.Dy_mod, self.m)
+            yj_hat = QRPolySamples.random(self.n, self.D_mod, self.m, self.Dy_max)
             alphaj = signer.pk.hashing(yj_hat)
             betaj = b_hat.hashing(yj_hat)
 
@@ -131,7 +131,7 @@ class NDRS:
             vs = list[QRPoly]()
             z_hats = list[QRPolySamples]()
             for i in signers_idices:
-                z_hats.append(QRPolySamples.random(self.n, self.Dz_mod, self.m))
+                z_hats.append(QRPolySamples.random(self.n, self.D_mod, self.m, self.Dz_max))
                 vs.append(QRPoly.random(self.n, self.Ds_mod))
                 sigmai = self.S * self.hash1(i, pks[i]) + A
                 sum_alphas = sum_alphas + pks[i].hashing(z_hats[-1]) - self.S * vs[-1]
@@ -142,7 +142,7 @@ class NDRS:
             vs.insert(signer_idx, v - lsum(vs))
             z_hats.insert(signer_idx, yj_hat + signer.sk * vs[signer_idx])
             
-            if all(-self.Dz_max <= z_hats[signer_idx] <= self.Dz_max) and all(-self.Ds_max <= vs[signer_idx] <= self.Ds_max):
+            if z_hats[signer_idx].in_range(-self.Dz_max, self.Dz_max) and vs[signer_idx].in_range(-self.Ds_max, self.Ds_max):
                 break
         
         return Signature(pks, b_hat, A, z_hats, vs)
@@ -152,6 +152,8 @@ class NDRS:
         alpha_prime = list[QRPoly]()
         beta_prime = list[QRPoly]()
         for i in range(len(sig.pks)):
+            if not (sig.z_hats[i].in_range(-self.Dz_max, self.Dz_max) and sig.vs[i].in_range(-self.Ds_max, self.Ds_max)):
+                return False
             sigma_prime.append(self.S * self.hash1(i, sig.pks[i]) + sig.A)
             alpha_prime.append(sig.pks[i].hashing(sig.z_hats[i]) - self.S * sig.vs[i])
             beta_prime.append(sig.b_hat.hashing(sig.z_hats[i]) - sigma_prime[i] * sig.vs[i])
@@ -159,12 +161,12 @@ class NDRS:
         v_prime = self.hash2(lsum(alpha_prime), beta_prime, sig.A, sig.pks, msg)
         return v_prime == lsum(sig.vs)
     
-    def evidence_gen(self, signer: KeyPair, msg: str, sig: Signature) -> QRPoly:
+    def evidence_gen(self, signer: KeyPair, msg: str, sig: Signature) -> Evidence:
         if not self.verify(msg, sig):
             raise ValueError("Invalid signature or message.")
         
         sigmai = sig.b_hat.hashing(signer.sk)
-        yi_hat = QRPolySamples.random(self.n, self.Dy_mod, self.m)
+        yi_hat = QRPolySamples.random(self.n, self.D_mod, self.m, self.Dy_max)
         alphai = signer.pk.hashing(yi_hat)
         betai = sig.b_hat.hashing(yi_hat)
         ei = self.hash3(alphai, betai, sig.A, sig.pks, msg)
@@ -175,6 +177,8 @@ class NDRS:
     def evidence_check(self, signer: KeyPair, msg: str, sig: Signature, evi: Evidence) -> bool:
         if not self.verify(msg, sig):
             raise ValueError("Invalid signature or message.")
+        if not (evi.zi_hat.in_range(-self.Dh_max, self.Dh_max) and evi.ei.in_range(-self.Ds_max, self.Ds_max)):
+            raise ValueError("Invalid evidence.")
         
         alphai_prime = signer.pk.hashing(evi.zi_hat) - self.S * evi.ei
         betai_prime = sig.b_hat.hashing(evi.zi_hat) - evi.sigmai * evi.ei
@@ -204,14 +208,14 @@ class Frameable_NDRS(NDRS):
     
     def fake_skey_gen(self, original_key: KeyPair) -> Tuple[KeyPair, SecretKey]:
         while True:
-            sk = QRPolySamples.random(self.n, self.Ds_mod, self.m)
+            sk = QRPolySamples.random(self.n, self.D_mod, self.m, self.Ds_max)
             if sk[1].invertible():
                 break
         
-        sk[0] = QRPoly(self.n, self.Ds_mod)
+        sk[0] = QRPoly(self.n, self.D_mod)
         pk = original_key.pk.copy()
         pk[1] = (self.S - lsum([pk[i] * sk[i] for i in range(2, self.m)])) * sk[1].inverse()
-        pk[0] = (self.S - lsum([pk[i] * sk[i] for i in range(1, self.m)])) * original_key.sk[0].inverse()
+        pk[0] = (self.S - lsum([pk[i] * original_key.sk[i] for i in range(1, self.m)])) * original_key.sk[0].inverse()
         
         return KeyPair(PublicKey(pk), original_key.sk), SecretKey(sk)
     
@@ -221,29 +225,35 @@ class Frameable_NDRS(NDRS):
         signers_idices = list(range(len(pks)))
         signers_idices.remove(signer_idx)
         
-        b_hat = other_signers[framed_idx] * (self.hash1(framed_idx, other_signers[framed_idx]) - self.hash1(signer_idx, signer.pk)) * self.S // (self.S - other_signers[framed_idx].hashing(signer.sk))
+        framed_pks_idx = framed_idx + (1 if framed_idx >= signer_idx else 0)
+        denom = self.S - other_signers[framed_idx].hashing(signer.sk)
+        b_hat = other_signers[framed_idx] * ((self.hash1(framed_pks_idx, other_signers[framed_idx]) - self.hash1(signer_idx, signer.pk)) * self.S * denom.inverse())
         sigmaj = b_hat.hashing(signer.sk)
 
         A = sigmaj - self.S * self.hash1(signer_idx, signer.pk)
 
-        yj_hat = QRPolySamples.random(self.n, self.Dy_mod, self.m)
-        alphaj = signer.pk.hashing(yj_hat)
-        betaj = b_hat.hashing(yj_hat)
+        while True:
+            yj_hat = QRPolySamples.random(self.n, self.D_mod, self.m, self.Dy_max)
+            alphaj = signer.pk.hashing(yj_hat)
+            betaj = b_hat.hashing(yj_hat)
 
-        sum_alphas = alphaj.copy()
-        betas = list[QRPoly]()
-        vs = list[QRPoly]()
-        z_hats = list[QRPolySamples]()
-        for i in signers_idices:
-            z_hats.append(QRPolySamples.random(self.n, self.Dz_mod, self.m))
-            vs.append(QRPoly.random(self.n, self.Ds_mod))
-            sigmai = self.S * self.hash1(i, pks[i]) + A
-            sum_alphas += pks[i].hashing(z_hats[-1]) - self.S * vs[-1]
-            betas.append(b_hat.hashing(z_hats[-1]) - sigmai * vs[-1])
+            sum_alphas = alphaj.copy()
+            betas = list[QRPoly]()
+            vs = list[QRPoly]()
+            z_hats = list[QRPolySamples]()
+            for i in signers_idices:
+                z_hats.append(QRPolySamples.random(self.n, self.D_mod, self.m, self.Dz_max))
+                vs.append(QRPoly.random(self.n, self.Ds_mod))
+                sigmai = self.S * self.hash1(i, pks[i]) + A
+                sum_alphas = sum_alphas + pks[i].hashing(z_hats[-1]) - self.S * vs[-1]
+                betas.append(b_hat.hashing(z_hats[-1]) - sigmai * vs[-1])
 
-        betas.insert(signer_idx, betaj)
-        v = self.hash2(sum_alphas, betas, A, pks, msg)
-        vs.insert(signer_idx, v - lsum(vs))
-        z_hats.insert(signer_idx, yj_hat + signer.sk * vs[signer_idx])
+            betas.insert(signer_idx, betaj)
+            v = self.hash2(sum_alphas, betas, A, pks, msg)
+            vs.insert(signer_idx, v - lsum(vs))
+            z_hats.insert(signer_idx, yj_hat + signer.sk * vs[signer_idx])
+            
+            if z_hats[signer_idx].in_range(-self.Dz_max, self.Dz_max) and vs[signer_idx].in_range(-self.Ds_max, self.Ds_max):
+                break
         
         return Signature(pks, b_hat, A, z_hats, vs)

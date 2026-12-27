@@ -10,7 +10,7 @@ class QRPolySamples(list[QRPoly]):
         super().__init__(samples)
 
     def copy(self, degree: int = None, modulus: int = None) -> 'QRPolySamples':
-        return QRPolySamples(degree or self.n, modulus or self.p, [poly.copy() for poly in self])
+        return QRPolySamples(degree or self.n, modulus or self.p, [poly.copy(degree, modulus) for poly in self])
 
     def hashing(self, another: 'QRPolySamples') -> QRPoly:
         return lsumprod(self, another, QRPoly(self.n, self.p))
@@ -28,6 +28,9 @@ class QRPolySamples(list[QRPoly]):
     def __mul__(self, another: QRPoly) -> 'QRPolySamples':
         return QRPolySamples(self.n, self.p, [self[i] * another for i in range(len(self))])
     
+    def __imul__(self, another: QRPoly) -> 'QRPolySamples':
+        return self * another
+
     def __rmul__(self, another: QRPoly) -> 'QRPolySamples':
         return self * another
     
@@ -37,8 +40,14 @@ class QRPolySamples(list[QRPoly]):
     def __add__(self, another: 'QRPolySamples') -> 'QRPolySamples':
         return QRPolySamples(self.n, self.p, [self[i] + another[i] for i in range(len(self))])
     
+    def __iadd__(self, another: 'QRPolySamples') -> 'QRPolySamples':
+        return self + another
+
     def __sub__(self, another: 'QRPolySamples') -> 'QRPolySamples':
         return QRPolySamples(self.n, self.p, [self[i] - another[i] for i in range(len(self))])
+    
+    def __isub__(self, another: 'QRPolySamples') -> 'QRPolySamples':
+        return self - another
     
     def __lt__(self, another: int) -> list[bool]:
         return [all(self[i] < another) for i in range(len(self))]
@@ -52,9 +61,12 @@ class QRPolySamples(list[QRPoly]):
     def __ge__(self, another: int) -> list[bool]:
         return [all(self[i] >= another) for i in range(len(self))]
 
+    def in_range(self, low: int, high: int) -> bool:
+        return all(poly.in_range(low, high) for poly in self)
+
     @staticmethod
-    def random(degree: int, modulus: int, num_samples: int) -> 'QRPolySamples':
-        return QRPolySamples(degree, modulus, [QRPoly.random(degree, modulus) for _ in range(num_samples)])
+    def random(degree: int, modulus: int, num_samples: int, max_coeff: int = None) -> 'QRPolySamples':
+        return QRPolySamples(degree, modulus, [QRPoly.random(degree, modulus, max_coeff) for _ in range(num_samples)])
     
     def __repr__(self):
         return f"QRPolySamples({super().__repr__()}, deg={self.n}, mod={self.p})"

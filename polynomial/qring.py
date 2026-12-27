@@ -9,7 +9,9 @@ class PolynomialWarning(Warning):
 
 # Quotient Ring Polynomial
 class QRPoly(list[int]):
-    def __init__(self, degree: int, modulus: int, coeffs: list[int] = [0]):
+    def __init__(self, degree: int, modulus: int, coeffs: list[int] = None):
+        if coeffs is None:
+            coeffs = [0]
         self.n = degree
         self.p = modulus
         self.x = symbols('x')
@@ -52,11 +54,20 @@ class QRPoly(list[int]):
     def __add__(self, other: 'QRPoly') -> 'QRPoly':
         return QRPoly(self.n, self.p, (self.poly + other.copy(self.n, self.p).poly).all_coeffs())
     
+    def __iadd__(self, other: 'QRPoly') -> 'QRPoly':
+        return self + other
+
     def __sub__(self, other: 'QRPoly') -> 'QRPoly':
         return QRPoly(self.n, self.p, (self.poly - other.copy(self.n, self.p).poly).all_coeffs())
     
+    def __isub__(self, other: 'QRPoly') -> 'QRPoly':
+        return self - other
+
     def __mul__(self, other: 'QRPoly') -> 'QRPoly':
         return QRPoly(self.n, self.p, (self.poly * other.copy(self.n, self.p).poly).all_coeffs())
+    
+    def __imul__(self, other: 'QRPoly') -> 'QRPoly':
+        return self * other
     
     def __floordiv__(self, other: 'QRPoly') -> 'QRPoly':
         q, _ = self.divmod(other)
@@ -109,6 +120,9 @@ class QRPoly(list[int]):
     
     def __ge__(self, other: int) -> list[bool]:
         return [self[i] >= other for i in range(len(self))]
+
+    def in_range(self, low: int, high: int) -> bool:
+        return all(low <= c <= high for c in self)
     
     def __repr__(self):
         return f"QRPoly(deg={self.n}, mod={self.p}, poly={self.poly})"
@@ -117,8 +131,10 @@ class QRPoly(list[int]):
         return f"{str(self.poly)}"
     
     @staticmethod
-    def random(degree: int, modulus: int) -> 'QRPoly':
-        return QRPoly(degree, modulus, [randint(0, modulus - 1) for _ in range(degree)])
+    def random(degree: int, modulus: int, max_coeff: int = None) -> 'QRPoly':
+        if max_coeff is None:
+            return QRPoly(degree, modulus, [randint(0, modulus - 1) for _ in range(degree)])
+        return QRPoly(degree, modulus, [randint(-max_coeff, max_coeff) for _ in range(degree)])
 
     @staticmethod
     def one(degree: int, modulus: int) -> 'QRPoly':
